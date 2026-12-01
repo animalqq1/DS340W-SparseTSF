@@ -1,3 +1,27 @@
+# DS 340W: SparseTSF-R (Andrew Sim)
+
+This fork of SparseTSF holds my DS 340W project, *Tiny Models, Long Forecasts: Extending SparseTSF to Forecast Oil
+Temperature and Electricity Load*.
+
+| What | Where |
+|---|---|
+| Reproduction of the parent paper (SparseTSF) | [`notebooks/Reproducing_First_Parent_Paper.ipynb`](notebooks/Reproducing_First_Parent_Paper.ipynb) on this branch |
+| **Implementation: SparseTSF-R** (code, results, how to run) | the [**`sparsetsf-r` branch**](https://github.com/animalqq1/DS340W-SparseTSF/tree/sparsetsf-r), described in its [README](https://github.com/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/README.md) |
+| New model (modified block: the model block) | [`models/SparseTSF_R.py`](https://github.com/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/models/SparseTSF_R.py) |
+| Colab notebook for the implementation | [`notebooks/Implementation_SparseTSF_R.ipynb`](https://colab.research.google.com/github/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/notebooks/Implementation_SparseTSF_R.ipynb) |
+| Raw runs and the paper's tables | [`numpy_cpu/`](https://github.com/animalqq1/DS340W-SparseTSF/tree/sparsetsf-r/numpy_cpu) |
+
+SparseTSF-R keeps SparseTSF unchanged and adds a small branch that compares the last 48 hours with the typical day
+and turns the difference into a correction for every future hour. On ETTh1 and ETTh2 (H = 96 to 720, 3 seeds):
+
+* the branch lowers the oil temperature error by up to 8% (SparseTSF-R) and up to 29% (R-TiDE version);
+* with two-stage training it beats SparseTSF in all 8 settings on all seven variables;
+* it stays under 2,500 parameters (SparseTSF-R and R-TwoStage), versus 6.31 million for PatchTST.
+
+The original SparseTSF README follows.
+
+---
+
 # SparseTSF
 
 
