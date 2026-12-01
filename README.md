@@ -163,6 +163,15 @@ The raw runs are in `numpy_cpu/results/paper_runs.jsonl`.
 
 ## How to run
 
+**Quick demo (any computer with Python 3, about 3 minutes).** Re-trains SparseTSF and SparseTSF-R on ETTh1 and
+ETTh2 (H = 96, seed 2023), checks the test errors against the paper, and rebuilds the paper's tables:
+
+```bash
+git clone https://github.com/animalqq1/DS340W-SparseTSF.git && cd DS340W-SparseTSF && git checkout sparsetsf-r
+pip install numpy pandas
+python numpy_cpu/demo.py --tables          # downloads ETTh1/ETTh2 into ./dataset/ if they are missing
+```
+
 **PyTorch (Colab, GPU).** Open the notebook above, or:
 
 ```bash

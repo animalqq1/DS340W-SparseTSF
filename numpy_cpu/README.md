@@ -24,6 +24,7 @@ with the original test loader, against 0.3539 from the PyTorch code run in Colab
 
 | File | What it is |
 |---|---|
+| `demo.py` | quick check for a new machine: re-trains 4 models from the paper (about 3 minutes) and compares them with the stored runs; `--tables` also rebuilds Tables II–VII |
 | `np_sparsetsf.py` | SparseTSF, SparseTSF-R and every version in the paper; training loop and evaluation |
 | `gradcheck.py` | finite-difference check of all hand-written gradients (each line should print an error around 1e-6 or smaller) |
 | `run_paper_experiments.sh` | runs every experiment in the paper (`main` = Tables III–V and VII, `sizes` = Table VI) |
