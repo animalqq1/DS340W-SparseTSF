@@ -1,6 +1,6 @@
 from data_provider.data_factory import data_provider
 from exp.exp_basic import Exp_Basic
-from models import Informer, Autoformer, Transformer, DLinear, Linear, PatchTST, SparseTSF
+from models import Informer, Autoformer, Transformer, DLinear, Linear, PatchTST, SparseTSF, SparseTSF_R
 from utils.tools import EarlyStopping, adjust_learning_rate, visual, test_params_flop
 from utils.metrics import metric
 
@@ -32,7 +32,8 @@ class Exp_Main(Exp_Basic):
             'DLinear': DLinear,
             'Linear': Linear,
             'PatchTST': PatchTST,
-            'SparseTSF': SparseTSF
+            'SparseTSF': SparseTSF,
+            'SparseTSF_R': SparseTSF_R,  # DS340W: SparseTSF + recent-residual branch
         }
         model = model_dict[self.args.model].Model(self.args).float()
 
@@ -45,7 +46,9 @@ class Exp_Main(Exp_Basic):
         return data_set, data_loader
 
     def _select_optimizer(self):
-        model_optim = optim.Adam(self.model.parameters(), lr=self.args.learning_rate)
+        # DS340W: only trainable parameters (frozen ones are skipped in two-stage training)
+        params = [p for p in self.model.parameters() if p.requires_grad]
+        model_optim = optim.Adam(params, lr=self.args.learning_rate)
         return model_optim
 
     def _select_criterion(self):
@@ -108,7 +111,8 @@ class Exp_Main(Exp_Basic):
     def train(self, setting):
         train_data, train_loader = self._get_data(flag='train')
         vali_data, vali_loader = self._get_data(flag='val')
-        test_data, test_loader = self._get_data(flag='test')
+        # DS340W: the held-out (unseen) test split is NOT loaded or evaluated during training any more.
+        # It is only used once, in test(), after training has finished.
 
         path = os.path.join(self.args.checkpoints, setting)
         if not os.path.exists(path):
@@ -117,123 +121,154 @@ class Exp_Main(Exp_Basic):
         time_now = time.time()
 
         train_steps = len(train_loader)
-        early_stopping = EarlyStopping(patience=self.args.patience, verbose=True)
+        # DS340W: --two_stage 1 trains in two stages. Stage 1 trains only SparseTSF (Branch 2 stays at its
+        # zero start), stage 2 freezes SparseTSF and trains only Branch 2. Default: one normal stage.
+        stages = [None]
+        if int(getattr(self.args, 'two_stage', 0)) and int(getattr(self.model, 'use_residual', 0)):
+            stages = ['SparseTSF only', 'branch only']
+        for stage in stages:
+            if stage is not None:
+                for name, prm in self.model.named_parameters():
+                    in_branch = name.startswith('res_')
+                    prm.requires_grad = (not in_branch) if stage == 'SparseTSF only' else in_branch
+                print('>>>>>>> two-stage training: {}'.format(stage))
+            early_stopping = EarlyStopping(patience=self.args.patience, verbose=True)
 
-        model_optim = self._select_optimizer()
-        criterion = self._select_criterion()
+            model_optim = self._select_optimizer()
+            criterion = self._select_criterion()
 
-        if self.args.use_amp:
-            scaler = torch.cuda.amp.GradScaler()
+            if self.args.use_amp:
+                scaler = torch.cuda.amp.GradScaler()
 
-        scheduler = lr_scheduler.OneCycleLR(optimizer=model_optim,
-                                            steps_per_epoch=train_steps,
-                                            pct_start=self.args.pct_start,
-                                            epochs=self.args.train_epochs,
-                                            max_lr=self.args.learning_rate)
+            scheduler = lr_scheduler.OneCycleLR(optimizer=model_optim,
+                                                steps_per_epoch=train_steps,
+                                                pct_start=self.args.pct_start,
+                                                epochs=self.args.train_epochs,
+                                                max_lr=self.args.learning_rate)
 
-        for epoch in range(self.args.train_epochs):
-            iter_count = 0
-            train_loss = []
-            self.model.train()
-            epoch_time = time.time()
-            for i, (batch_x, batch_y, batch_x_mark, batch_y_mark) in enumerate(train_loader):
-                iter_count += 1
-                model_optim.zero_grad()
-                batch_x = batch_x.float().to(self.device)
+            for epoch in range(self.args.train_epochs):
+                iter_count = 0
+                train_loss = []
+                self.model.train()
+                epoch_time = time.time()
+                for i, (batch_x, batch_y, batch_x_mark, batch_y_mark) in enumerate(train_loader):
+                    iter_count += 1
+                    model_optim.zero_grad()
+                    batch_x = batch_x.float().to(self.device)
 
-                batch_y = batch_y.float().to(self.device)
-                batch_x_mark = batch_x_mark.float().to(self.device)
-                batch_y_mark = batch_y_mark.float().to(self.device)
+                    batch_y = batch_y.float().to(self.device)
+                    batch_x_mark = batch_x_mark.float().to(self.device)
+                    batch_y_mark = batch_y_mark.float().to(self.device)
 
-                # decoder input
-                dec_inp = torch.zeros_like(batch_y[:, -self.args.pred_len:, :]).float()
-                dec_inp = torch.cat([batch_y[:, :self.args.label_len, :], dec_inp], dim=1).float().to(self.device)
+                    # decoder input
+                    dec_inp = torch.zeros_like(batch_y[:, -self.args.pred_len:, :]).float()
+                    dec_inp = torch.cat([batch_y[:, :self.args.label_len, :], dec_inp], dim=1).float().to(self.device)
 
-                # encoder - decoder
-                if self.args.use_amp:
-                    with torch.cuda.amp.autocast():
+                    # encoder - decoder
+                    if self.args.use_amp:
+                        with torch.cuda.amp.autocast():
+                            if any(substr in self.args.model for substr in {'Linear', 'TST', 'SparseTSF'}):
+                                outputs = self.model(batch_x)
+                            else:
+                                if self.args.output_attention:
+                                    outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark)[0]
+                                else:
+                                    outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark)
+
+                            f_dim = -1 if self.args.features == 'MS' else 0
+                            outputs = outputs[:, -self.args.pred_len:, f_dim:]
+                            batch_y = batch_y[:, -self.args.pred_len:, f_dim:].to(self.device)
+                            loss = criterion(outputs, batch_y)
+                            train_loss.append(loss.item())
+                    else:
                         if any(substr in self.args.model for substr in {'Linear', 'TST', 'SparseTSF'}):
                             outputs = self.model(batch_x)
                         else:
                             if self.args.output_attention:
                                 outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark)[0]
-                            else:
-                                outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark)
 
+                            else:
+                                outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark, batch_y)
+                        # print(outputs.shape,batch_y.shape)
                         f_dim = -1 if self.args.features == 'MS' else 0
                         outputs = outputs[:, -self.args.pred_len:, f_dim:]
                         batch_y = batch_y[:, -self.args.pred_len:, f_dim:].to(self.device)
                         loss = criterion(outputs, batch_y)
                         train_loss.append(loss.item())
-                else:
-                    if any(substr in self.args.model for substr in {'Linear', 'TST', 'SparseTSF'}):
-                        outputs = self.model(batch_x)
+
+                    if (i + 1) % 100 == 0:
+                        print("\titers: {0}, epoch: {1} | loss: {2:.7f}".format(i + 1, epoch + 1, loss.item()))
+                        speed = (time.time() - time_now) / iter_count
+                        left_time = speed * ((self.args.train_epochs - epoch) * train_steps - i)
+                        print('\tspeed: {:.4f}s/iter; left time: {:.4f}s'.format(speed, left_time))
+                        iter_count = 0
+                        time_now = time.time()
+
+                    if self.args.use_amp:
+                        scaler.scale(loss).backward()
+                        scaler.step(model_optim)
+                        scaler.update()
                     else:
-                        if self.args.output_attention:
-                            outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark)[0]
+                        loss.backward()
+                        model_optim.step()
 
-                        else:
-                            outputs = self.model(batch_x, batch_x_mark, dec_inp, batch_y_mark, batch_y)
-                    # print(outputs.shape,batch_y.shape)
-                    f_dim = -1 if self.args.features == 'MS' else 0
-                    outputs = outputs[:, -self.args.pred_len:, f_dim:]
-                    batch_y = batch_y[:, -self.args.pred_len:, f_dim:].to(self.device)
-                    loss = criterion(outputs, batch_y)
-                    train_loss.append(loss.item())
+                    if self.args.lradj == 'TST':
+                        adjust_learning_rate(model_optim, scheduler, epoch + 1, self.args, printout=False)
+                        scheduler.step()
 
-                if (i + 1) % 100 == 0:
-                    print("\titers: {0}, epoch: {1} | loss: {2:.7f}".format(i + 1, epoch + 1, loss.item()))
-                    speed = (time.time() - time_now) / iter_count
-                    left_time = speed * ((self.args.train_epochs - epoch) * train_steps - i)
-                    print('\tspeed: {:.4f}s/iter; left time: {:.4f}s'.format(speed, left_time))
-                    iter_count = 0
-                    time_now = time.time()
+                print("Epoch: {} cost time: {}".format(epoch + 1, time.time() - epoch_time))
+                train_loss = np.average(train_loss)
+                vali_loss = self.vali(vali_data, vali_loader, criterion)
 
-                if self.args.use_amp:
-                    scaler.scale(loss).backward()
-                    scaler.step(model_optim)
-                    scaler.update()
+                print("Epoch: {0}, Steps: {1} | Train Loss: {2:.7f} Vali Loss: {3:.7f}".format(
+                    epoch + 1, train_steps, train_loss, vali_loss))
+                early_stopping(vali_loss, self.model, path)
+                if early_stopping.early_stop:
+                    print("Early stopping")
+                    break
+
+                if self.args.lradj != 'TST':
+                    adjust_learning_rate(model_optim, scheduler, epoch + 1, self.args)
                 else:
-                    loss.backward()
-                    model_optim.step()
+                    print('Updating learning rate to {}'.format(scheduler.get_last_lr()[0]))
 
-                if self.args.lradj == 'TST':
-                    adjust_learning_rate(model_optim, scheduler, epoch + 1, self.args, printout=False)
-                    scheduler.step()
-
-            print("Epoch: {} cost time: {}".format(epoch + 1, time.time() - epoch_time))
-            train_loss = np.average(train_loss)
-            vali_loss = self.vali(vali_data, vali_loader, criterion)
-            test_loss = self.vali(test_data, test_loader, criterion)
-
-            print("Epoch: {0}, Steps: {1} | Train Loss: {2:.7f} Vali Loss: {3:.7f} Test Loss: {4:.7f}".format(
-                epoch + 1, train_steps, train_loss, vali_loss, test_loss))
-            early_stopping(vali_loss, self.model, path)
-            if early_stopping.early_stop:
-                print("Early stopping")
-                break
-
-            if self.args.lradj != 'TST':
-                adjust_learning_rate(model_optim, scheduler, epoch + 1, self.args)
-            else:
-                print('Updating learning rate to {}'.format(scheduler.get_last_lr()[0]))
-
-        best_model_path = path + '/' + 'checkpoint.pth'
-        self.model.load_state_dict(torch.load(best_model_path, map_location="cuda:0"))
+            best_model_path = path + '/' + 'checkpoint.pth'
+            self.model.load_state_dict(torch.load(best_model_path, map_location=self.device))
+        for prm in self.model.parameters():  # unfreeze everything again
+            prm.requires_grad = True
 
 
         return self.model
 
-    def test(self, setting, test=0):
-        test_data, test_loader = self._get_data(flag='test')
+    def test(self, setting, test=0, split='test'):
+        # DS340W: split='val' scores the development split instead (used by the smoke test, so the
+        # unseen test split is never touched while the code is still being debugged)
+        test_data, test_loader = self._get_data(flag=split)
 
         if test:
             print('loading model')
-            self.model.load_state_dict(torch.load(os.path.join('./checkpoints/' + setting, 'checkpoint.pth'), map_location="cuda:0"))
+            self.model.load_state_dict(torch.load(os.path.join('./checkpoints/' + setting, 'checkpoint.pth'), map_location=self.device))
 
-        preds = []
-        trues = []
-        inputx = []
+        # DS340W: errors are added up batch by batch instead of keeping every prediction in memory
+        # (Electricity ran out of memory otherwise). Three sets of sums are kept:
+        #   paper : only full batches = exactly what the original code scored (it dropped the last batch)
+        #   full  : every test window
+        #   ot    : every test window, last column only (OT = oil temperature in ETT)
+        sums = {k: [0.0, 0.0, 0, 0.0, 0.0] for k in ('paper', 'full', 'ot')}  # sq err, abs err, n, sum y, sum y^2
+
+        def add(key, pred, true):
+            err = pred.astype(np.float64) - true.astype(np.float64)
+            a = sums[key]
+            a[0] += float((err ** 2).sum()); a[1] += float(np.abs(err).sum()); a[2] += err.size
+            a[3] += float(true.astype(np.float64).sum()); a[4] += float((true.astype(np.float64) ** 2).sum())
+
+        def finish(key):
+            sq, ab, n, sy, syy = sums[key]
+            if n == 0:
+                return float('nan'), float('nan'), float('nan')
+            return sq / n, ab / n, np.sqrt(sq) / np.sqrt(syy - sy * sy / n)  # mse, mae, rse
+
+        windows_paper, windows_full = 0, 0
         folder_path = './test_results/' + setting + '/'
         if not os.path.exists(folder_path):
             os.makedirs(folder_path)
@@ -280,9 +315,10 @@ class Exp_Main(Exp_Basic):
                 pred = outputs  # outputs.detach().cpu().numpy()  # .squeeze()
                 true = batch_y  # batch_y.detach().cpu().numpy()  # .squeeze()
 
-                preds.append(pred)
-                trues.append(true)
-                inputx.append(batch_x.detach().cpu().numpy())
+                add('full', pred, true); windows_full += pred.shape[0]
+                add('ot', pred[:, :, -1], true[:, :, -1])
+                if pred.shape[0] == self.args.batch_size:  # the original loader only kept full batches
+                    add('paper', pred, true); windows_paper += pred.shape[0]
                 if i % 20 == 0:
                     input = batch_x.detach().cpu().numpy()
                     gt = np.concatenate((input[0, :, -1], true[0, :, -1]), axis=0)
@@ -293,24 +329,24 @@ class Exp_Main(Exp_Basic):
             test_params_flop(self.model, (batch_x.shape[1],batch_x.shape[2]))
             # test_params_flop((batch_x.shape[1], batch_x.shape[2]))
             exit()
-        preds = np.array(preds)
-        trues = np.array(trues)
-        inputx = np.array(inputx)
-
-        preds = preds.reshape(-1, preds.shape[-2], preds.shape[-1])
-        trues = trues.reshape(-1, trues.shape[-2], trues.shape[-1])
-        inputx = inputx.reshape(-1, inputx.shape[-2], inputx.shape[-1])
-
         # result save
         folder_path = './results/' + setting + '/'
         if not os.path.exists(folder_path):
             os.makedirs(folder_path)
 
-        mae, mse, rmse, mape, mspe, rse, corr = metric(preds, trues)
-        print('mse:{}, mae:{}, rse:{}'.format(mse, mae, rse))
+        mse, mae, rse = finish('paper')
+        full_mse, full_mae, full_rse = finish('full')
+        ot_mse, ot_mae, _ = finish('ot')
+        print('paper protocol ({} windows) mse:{}, mae:{}, rse:{}'.format(windows_paper, mse, mae, rse))
+        print('full test set  ({} windows) mse:{}, mae:{}, rse:{}'.format(windows_full, full_mse, full_mae, full_rse))
+        print('oil temperature column only (full test set) mse:{}, mae:{}'.format(ot_mse, ot_mae))
+        n_params = sum(p.numel() for p in self.model.parameters())
         f = open("result.txt", 'a')
         f.write(setting + "  \n")
-        f.write('mse:{}, mae:{}, rse:{}'.format(mse, mae, rse))
+        f.write('mse:{}, mae:{}, rse:{}'.format(mse, mae, rse))  # same line format as the original code
+        f.write('\n')
+        f.write('full_mse:{}, full_mae:{}, ot_mse:{}, ot_mae:{}, params:{}'.format(
+            full_mse, full_mae, ot_mse, ot_mae, n_params))
         f.write('\n')
         f.write('\n')
         f.close()

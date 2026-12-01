@@ -31,6 +31,17 @@ parser.add_argument('--pred_len', type=int, default=96, help='prediction sequenc
 # SparseTSF
 parser.add_argument('--period_len', type=int, default=24, help='period length')
 
+# DS340W: SparseTSF_R (SparseTSF + recent-residual branch); defaults = the proposed SparseTSF-R
+parser.add_argument('--use_residual', type=int, default=1, help='SparseTSF_R: 1 = add the recent-residual branch, 0 = plain SparseTSF')
+parser.add_argument('--res_len', type=int, default=48, help='SparseTSF_R: how many recent hours the branch looks at')
+parser.add_argument('--res_rank', type=int, default=2, help='SparseTSF_R: how many summary numbers (bottleneck size)')
+parser.add_argument('--res_hidden', type=int, default=0, help='SparseTSF_R: 0 = linear encoder, >0 = TiDE residual block with this many hidden units')
+parser.add_argument('--res_dropout', type=float, default=0.0, help='SparseTSF_R: dropout inside the TiDE block')
+parser.add_argument('--res_mode', type=str, default='lowrank', help='SparseTSF_R: lowrank (proposed) or decay (exponential-decay correction)')
+parser.add_argument('--res_deseason', type=int, default=1, help='SparseTSF_R: 1 = subtract the typical day first, 0 = raw recent hours (ablation)')
+parser.add_argument('--two_stage', type=int, default=0, help='SparseTSF_R: 1 = train SparseTSF first, then freeze it and train only the branch')
+parser.add_argument('--eval_split', type=str, default='test', help='DS340W: split scored after training: test (unseen, final results) or val (debugging only)')
+
 # PatchTST
 parser.add_argument('--fc_dropout', type=float, default=0.05, help='fully connected dropout')
 parser.add_argument('--head_dropout', type=float, default=0.0, help='head dropout')
@@ -67,7 +78,7 @@ parser.add_argument('--output_attention', action='store_true', default=False, he
 parser.add_argument('--do_predict', action='store_true', help='whether to predict unseen future data')
 
 # optimization
-parser.add_argument('--num_workers', type=int, default=10, help='data loader num workers')
+parser.add_argument('--num_workers', type=int, default=0, help='data loader num workers')  # DS340W: 0 avoids the Colab shared-memory crash
 parser.add_argument('--itr', type=int, default=2, help='experiments times')
 parser.add_argument('--train_epochs', type=int, default=100, help='train epochs')
 parser.add_argument('--batch_size', type=int, default=128, help='batch size of train input data')
@@ -127,7 +138,7 @@ if args.is_training:
         exp.train(setting)
 
         print('>>>>>>>testing : {}<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<'.format(setting))
-        exp.test(setting)
+        exp.test(setting, split=args.eval_split)
 
         if args.do_predict:
             print('>>>>>>>predicting : {}<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<'.format(setting))

@@ -16,7 +16,7 @@ def data_provider(args, flag):
 
     if flag == 'test':
         shuffle_flag = False
-        drop_last = True
+        drop_last = False  # DS340W: score every test window (exp_main.test() also reports the old full-batch number)
         batch_size = args.batch_size
         freq = args.freq
     elif flag == 'pred':

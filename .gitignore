@@ -7,3 +7,5 @@ test_results/
 results/
 logs/
 .DS_Store
+# DS340W: keep the raw runs behind the paper
+!numpy_cpu/results/
