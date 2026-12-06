@@ -163,6 +163,12 @@ The raw runs are in `numpy_cpu/results/paper_runs.jsonl`.
 
 ## How to run
 
+**Full code demo (Colab, about 4 minutes, no install).** [`notebooks/Full_Code_SparseTSF_R.ipynb`](https://colab.research.google.com/github/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/notebooks/Full_Code_SparseTSF_R.ipynb)
+has all of the code behind the paper written out cell by cell: the data split, SparseTSF (Branch 1), the new
+correction branch (Branch 2), the hand-written gradients with a gradient check, Adam, early stopping, two-stage
+training and the evaluation. *Runtime → Run all* trains 4 models from scratch, shows they match the paper's runs,
+and rebuilds Tables III, V and VI from all 204 runs.
+
 **Quick demo (any computer with Python 3, about 3 minutes).** Re-trains SparseTSF and SparseTSF-R on ETTh1 and
 ETTh2 (H = 96, seed 2023), checks the test errors against the paper, and rebuilds the paper's tables:
 
