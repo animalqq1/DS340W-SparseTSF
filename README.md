@@ -8,6 +8,7 @@ Temperature and Electricity Load*.
 | Reproduction of the parent paper (SparseTSF) | [`notebooks/Reproducing_First_Parent_Paper.ipynb`](notebooks/Reproducing_First_Parent_Paper.ipynb) on this branch |
 | **Implementation: SparseTSF-R** (code, results, how to run) | the [**`sparsetsf-r` branch**](https://github.com/animalqq1/DS340W-SparseTSF/tree/sparsetsf-r), described in its [README](https://github.com/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/README.md) |
 | New model (modified block: the model block) | [`models/SparseTSF_R.py`](https://github.com/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/models/SparseTSF_R.py) |
+| **Full code demo** (all model, training and evaluation code in cells; Run all, ~4 min) | [`notebooks/Full_Code_SparseTSF_R.ipynb`](https://colab.research.google.com/github/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/notebooks/Full_Code_SparseTSF_R.ipynb) |
 | Colab notebook for the implementation | [`notebooks/Implementation_SparseTSF_R.ipynb`](https://colab.research.google.com/github/animalqq1/DS340W-SparseTSF/blob/sparsetsf-r/notebooks/Implementation_SparseTSF_R.ipynb) |
 | Raw runs and the paper's tables | [`numpy_cpu/`](https://github.com/animalqq1/DS340W-SparseTSF/tree/sparsetsf-r/numpy_cpu) |
 
